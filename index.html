@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>School Billing</title>
+  <style>
+    body{font-family: Arial, sans-serif; max-width:900px;margin:20px auto;padding:10px;}
+    .card{border:1px solid #ddd;padding:12px;border-radius:8px;margin-bottom:12px;}
+    .btn{padding:8px 12px;border:none;border-radius:6px;background:#007bff;color:white;cursor:pointer;}
+    .btn:disabled{opacity:.6}
+    label{display:block;margin-top:8px}
+    .fees-table td{padding:4px 8px;}
+  </style>
+</head>
+<body>
+  <h2>School Billing (Text + Voice)</h2>
+
+  <div class="card">
+    <label>Student ID:</label>
+    <input id="idInput" type="text" placeholder="Enter/Voice Student ID" />
+    <button id="voiceBtn" class="btn">🎤 Voice</button>
+    <small id="voiceStatus"></small>
+  </div>
+
+  <div id="result" class="card" style="display:none">
+    <h3>Student Details</h3>
+    <p><b>ID:</b> <span id="s_id"></span></p>
+    <p><b>Name:</b> <span id="s_name"></span></p>
+    <p><b>Father's Name:</b> <span id="s_father"></span></p>
+    <p><b>Class:</b> <span id="s_class"></span></p>
+    <p><b>Total Fees:</b> ₹<span id="s_total"></span></p>
+    <p><b>Already Paid:</b> ₹<span id="s_paid"></span></p>
+    <p><b>Due:</b> ₹<span id="s_due"></span></p>
+
+    <h4>Fees Breakdown</h4>
+    <table class="fees-table" border="1" id="feesTable"></table>
+
+    <hr>
+    <h4>Make Payment</h4>
+    <div id="payStart">
+      <button id="initPayBtn" class="btn">Pay</button>
+    </div>
+    <div id="qrSection" style="display:none">
+      <p>Scan & Pay (PhonePe/UPI):</p>
+      <img src="public/th1.jpg" alt="UPI QR" width="200" />
+      <label>Amount (₹)</label>
+      <input id="payAmount" type="number" step="0.01" min="0" />
+      <label>Method</label>
+      <select id="payMethod"><option value="cash">Cash</option><option value="online">Online</option></select>
+      <label>Note</label>
+      <input id="payNote" type="text" placeholder="e.g. tuition for July" />
+      <div style="margin-top:8px">
+        <button id="confirmPayBtn" class="btn">Payment Received</button>
+      </div>
+    </div>
+    <div id="payMsg" style="margin-top:8px"></div>
+  </div>
+
+  <script>
+    // Voice and Student details code (unchanged, as before)
+    const voiceBtn = document.getElementById('voiceBtn');
+    const idInput = document.getElementById('idInput');
+    const voiceStatus = document.getElementById('voiceStatus');
+    let recognition = null;
+    if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      recognition = new SpeechRecognition();
+      recognition.lang = 'en-IN'; 
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.onstart = () => voiceStatus.textContent = 'Listening...';
+      recognition.onerror = e => { voiceStatus.textContent = 'Voice error'; console.error(e) };
+      recognition.onend = () => { voiceStatus.textContent = '' };
+      recognition.onresult = (e) => {
+        const text = e.results[0][0].transcript.trim();
+        idInput.value = text.replace(/\s+/g, '');
+        fetchStudent(idInput.value); // auto fetch on voice input
+      };
+    } else {
+      voiceBtn.disabled = true;
+      voiceStatus.textContent = 'Voice not supported.';
+    }
+    voiceBtn.addEventListener('click', () => {
+      if (!recognition) return;
+      try { recognition.start(); } catch (err) { console.warn(err); }
+    });
+
+    // Show/hide results
+    const resultDiv = document.getElementById('result');
+    const s_id = document.getElementById('s_id');
+    const s_name = document.getElementById('s_name');
+    const s_father = document.getElementById('s_father');
+    const s_class = document.getElementById('s_class');
+    const s_total = document.getElementById('s_total');
+    const s_paid = document.getElementById('s_paid');
+    const s_due = document.getElementById('s_due');
+    const feesTable = document.getElementById('feesTable');
+
+    async function fetchStudent(id){
+      try {
+        const res = await fetch('fetch_student.php', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({id})
+        });
+        const data = await res.json();
+        if (!data.success) {
+          alert(data.message || 'Student not found');
+          resultDiv.style.display = 'none';
+        } else {
+          const st = data.student;
+          s_id.textContent = st.id;
+          s_name.textContent = st.name;
+          s_father.textContent = st.father_name;
+          s_class.textContent = st.class;
+          s_total.textContent = parseFloat(st.total_fees).toFixed(2);
+          s_paid.textContent = parseFloat(st.paid_amount).toFixed(2);
+          s_due.textContent = parseFloat(st.due).toFixed(2);
+          feesTable.innerHTML = '';
+          for (let key in st.fees_breakdown) {
+            feesTable.innerHTML += `<tr><td>${key}</td><td>₹${st.fees_breakdown[key]}</td></tr>`;
+          }
+          resultDiv.style.display = 'block';
+        }
+      } catch (err) {
+        console.error(err);
+        alert('Error fetching student');
+      }
+    }
+
+    // Payment Flow: 2-step
+    const payStart = document.getElementById('payStart');
+    const qrSection = document.getElementById('qrSection');
+    const payMsg = document.getElementById('payMsg');
+    const payAmount = document.getElementById('payAmount');
+    const payMethod = document.getElementById('payMethod');
+    const payNote = document.getElementById('payNote');
+
+    document.getElementById('initPayBtn').onclick = () => {
+      // Show QR, hide Pay btn
+      payStart.style.display = 'none';
+      qrSection.style.display = 'block';
+      payMsg.innerHTML = '';
+    };
+
+    document.getElementById('confirmPayBtn').onclick = async () => {
+      const id = s_id.textContent;
+      if (!id) { alert('Search a student first'); return; }
+      const amount = parseFloat(payAmount.value);
+      if (!amount || amount <= 0) { alert('Enter a positive amount'); return; }
+
+      document.getElementById('confirmPayBtn').disabled = true;
+      document.getElementById('confirmPayBtn').textContent = 'Processing...';
+      try {
+        const res = await fetch('make_payment.php', {
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({
+            student_id: id,
+            amount: amount,
+            method: payMethod.value,
+            note: payNote.value
+          })
+        });
+        const j = await res.json();
+        if (j.success) {
+          s_paid.textContent = parseFloat(j.paid_amount).toFixed(2);
+          s_due.textContent = parseFloat(j.due).toFixed(2);
+          payMsg.innerHTML = '<span style="color:green">Payment successful. Updated due ₹'+j.due+'</span>';
+          payAmount.value = '';
+          payNote.value = '';
+        } else {
+          payMsg.innerHTML = '<span style="color:red">Payment failed: '+(j.message||'')+'</span>';
+        }
+      } catch (err) {
+        console.error(err);
+        payMsg.innerHTML = '<span style="color:red">Error processing payment</span>';
+      } finally {
+        document.getElementById('confirmPayBtn').disabled = false;
+        document.getElementById('confirmPayBtn').textContent = 'Payment Received';
+        qrSection.style.display = 'none';
+        payStart.style.display = 'block';
+      }
+    };
+  </script>
+</body>
+</html>
